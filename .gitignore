@@ -1,0 +1,10 @@
+/*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/renders/
+!/vst3/
+/vst3/build/
+/vst3/tests/
+
+.DS_Store

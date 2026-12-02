@@ -1,0 +1,46 @@
+MANI SOREN 0.1.0 — push-pull pentode tube saturator
+Free, open-source VST3 and AU plugin for macOS 11 or newer (Intel and Apple Silicon)
+https://github.com/edgar-fleming/Mani-Soren
+
+
+INSTALL
+
+1. In Finder, choose Go > Go to Folder… and paste:
+
+       ~/Library/Audio/Plug-Ins
+
+2. Copy the plugins from this folder into it:
+
+       Mani Soren.vst3        into the VST3 folder
+       Mani Soren.component   into the Components folder (AU, for Logic, GarageBand and others)
+
+   Most DAWs only need one of them; copying both is fine.
+
+3. Allow the plugins to open. Mani Soren isn't notarized by Apple, so macOS blocks
+   downloaded copies until you clear them. Open Terminal (Applications > Utilities)
+   and paste this one line, then press Return:
+
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Mani Soren.vst3" ~/Library/Audio/Plug-Ins/Components/"Mani Soren.component"
+
+   It only removes the "downloaded from the internet" flag from these two plugins.
+
+4. Restart your DAW and rescan plugins if it asks. Mani Soren appears under
+   "Mani Audio".
+
+
+UNINSTALL
+
+Delete Mani Soren.vst3 and Mani Soren.component from the folders in step 2.
+
+
+TROUBLESHOOTING
+
+- "Mani Soren can't be opened" or the DAW skips it: repeat step 3, then restart the DAW.
+- Logic doesn't list it: open Logic > Settings > Plug-in Manager and click
+  "Reset & Rescan Selection".
+
+
+LICENSE
+
+GNU Affero General Public License v3.0. Source code, licence and documentation:
+https://github.com/edgar-fleming/Mani-Soren

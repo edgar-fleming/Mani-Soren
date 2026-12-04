@@ -2,7 +2,10 @@
 
 #include "SorenTypes.h"
 #include <array>
+#include <memory>
 #include <utility>
+#include <vector>
+#include <juce_dsp/juce_dsp.h>
 
 class SorenDSP
 {
@@ -13,6 +16,7 @@ public:
 
     void setSampleRate (double sr);
     double getSampleRate() const { return sampleRate; }
+    int getLatencySamples() const { return latency; }
     void resetStates();
 
     static std::pair<double, double> autoPadOutput (double totalInDb);
@@ -42,11 +46,40 @@ private:
 
     double sagL = 0, sagR = 0;
 
-    double fluxL = 0, fluxR = 0;
+    struct IronCore
+    {
+        double flux = 0, hysteresisField = 0, field = 0;
+        double fluxAtTurn = 0, hysteresisFieldAtTurn = 0;
+        int direction = 1;
+        double process (double source, double driveCorner, double dcFlux, double dt);
+        static double saturationField (double fluxInReferenceUnits);
+    };
+    IronCore coreL, coreR;
 
     double dcInL = 0, dcOutL = 0, dcInR = 0, dcOutR = 0;
 
-    double upsampleStateL = 0, upsampleStateR = 0;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
+    int latency = 0;
+    juce::AudioBuffer<float> oversampleBuffer;
+    std::array<double, meterBlockSize> tubeBlockL {}, tubeBlockR {}, cleanBlockL {}, cleanBlockR {},
+                                       dryBlockL {}, dryBlockR {}, sagBlockL {}, sagBlockR {};
+
+    struct SampleDelay
+    {
+        std::vector<double> buffer;
+        size_t pos = 0;
+        void setLength (int n) { buffer.assign ((size_t) n, 0.0); pos = 0; }
+        void clear() { std::fill (buffer.begin(), buffer.end(), 0.0); }
+        double process (double x)
+        {
+            if (buffer.empty()) return x;
+            const double y = buffer[pos];
+            buffer[pos] = x;
+            pos = (pos + 1) % buffer.size();
+            return y;
+        }
+    };
+    SampleDelay tubeDelayL, tubeDelayR, cleanDelayL, cleanDelayR, dryDelayL, dryDelayR, bypassDelayL, bypassDelayR;
 
     double smoothH2 = 0, smoothH3 = 0, smoothH4 = 0, smoothH5 = 0, smoothH6 = 0, smoothH7 = 0, smoothThd = 0;
 

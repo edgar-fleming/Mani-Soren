@@ -5,9 +5,32 @@
 namespace
 {
     constexpr double pi = 3.14159265358979323846;
+    constexpr double tubePadDb = -12.3;
+    constexpr double symmetryStrength = 4.3;
+    constexpr double symmetryFloor = 0.0058;
+    constexpr double sifeDriveCorner = 0.85;
+    constexpr double sifeHysteresis = 0.6;
+    constexpr double sifeSaturationFlux = 9.6;
+    constexpr double sifeDcFluxAtExtreme = 0.5;
+    constexpr double referenceFlux = 1 / (2 * pi * 30);
+
+    double tubeAsymmetry (double symmetry)
+    {
+        const double delta = (symmetry / 100 - 0.5) * 2.0;
+        return symmetryStrength * (delta >= 0 ? 1.0 : -1.0) * std::max (std::abs (delta), symmetryFloor);
+    }
 }
 
-SorenDSP::SorenDSP (double sr) : sampleRate (sr) {}
+SorenDSP::SorenDSP (double sr) : sampleRate (sr)
+{
+    oversampler = std::make_unique<juce::dsp::Oversampling<float>> (
+        2, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+    oversampler->initProcessing (meterBlockSize);
+    latency = (int) oversampler->getLatencyInSamples();
+    oversampleBuffer.setSize (2, meterBlockSize);
+    for (auto* d : { &tubeDelayL, &tubeDelayR, &cleanDelayL, &cleanDelayR, &dryDelayL, &dryDelayR, &bypassDelayL, &bypassDelayR })
+        d->setLength (latency);
+}
 
 std::pair<double, double> SorenDSP::autoPadOutput (double totalInDb)
 {
@@ -31,9 +54,11 @@ void SorenDSP::resetStates()
 {
     y1L = y1R = y2L = y2R = 0;
     sagL = sagR = 0;
-    fluxL = fluxR = 0;
+    coreL = coreR = {};
     dcInL = dcOutL = dcInR = dcOutR = 0;
-    upsampleStateL = upsampleStateR = 0;
+    oversampler->reset();
+    for (auto* d : { &tubeDelayL, &tubeDelayR, &cleanDelayL, &cleanDelayR, &dryDelayL, &dryDelayR, &bypassDelayL, &bypassDelayR })
+        d->clear();
     smoothH2 = smoothH3 = smoothH4 = smoothH5 = smoothH6 = smoothH7 = smoothThd = 0;
     biasL1 = biasL2 = biasR1 = biasR2 = 0;
 
@@ -92,8 +117,8 @@ void SorenDSP::processSegment (const float* inputL, const float* inputR, float* 
         {
             const float inL = inputL[i];
             const float inR = inputR[i];
-            outputL[i] = inL;
-            outputR[i] = inR;
+            outputL[i] = (float) bypassDelayL.process (inL);
+            outputR[i] = (float) bypassDelayR.process (inR);
             peakInL = std::max (peakInL, (double) std::abs (inL));
             peakInR = std::max (peakInR, (double) std::abs (inR));
         }
@@ -131,15 +156,13 @@ void SorenDSP::processSegment (const float* inputL, const float* inputR, float* 
     }
     const double outputLinearGainR = std::pow (10.0, effectiveOutputAttenDbR / 20);
 
-    const double symFractionL = params.symmetry / 100;
-    const double deltaL = (symFractionL - 0.5) * 2.0;
+    const double deltaL = tubeAsymmetry (params.symmetry);
     const double biasShiftL = deltaL * 0.42;
     const double g1L = 1.0 + deltaL * 0.12;
     const double g2L = 1.0 - deltaL * 0.12;
 
     const double symRVal = isLinked ? params.symmetry : params.symmetryR;
-    const double symFractionR = symRVal / 100;
-    const double deltaR = (symFractionR - 0.5) * 2.0;
+    const double deltaR = tubeAsymmetry (symRVal);
     const double biasShiftR = deltaR * 0.42;
     const double g1R = 1.0 + deltaR * 0.12;
     const double g2R = 1.0 - deltaR * 0.12;
@@ -154,7 +177,7 @@ void SorenDSP::processSegment (const float* inputL, const float* inputR, float* 
     }
     else if (feedback == 10)
     {
-        beta = 0.85;
+        beta = 0.69;
         loopComp = 1.0 + beta;
     }
 
@@ -177,14 +200,21 @@ void SorenDSP::processSegment (const float* inputL, const float* inputR, float* 
     const double sagAttackAlpha = dt / (0.002 + dt);
     const double sagReleaseAlpha = dt / (0.065 + dt);
 
-    const double ironLpAlpha = dt / (1 / (2 * pi * 90) + dt);
+    const double driveCorner = sifeDriveCorner / std::pow (10.0, feedback / 20);
+    const double dcFluxL = sifeDcFluxAtExtreme * deltaL / symmetryStrength;
+    const double dcFluxR = sifeDcFluxAtExtreme * deltaR / symmetryStrength;
 
     const bool useOversampling = params.oversampling != OversamplingMode::OFF;
+    const double tubePad = std::pow (10.0, tubePadDb / 20);
+    const double makeUpL = 2e-4 / (processPushPullStage (1e-4, g1L, g2L, biasShiftL, beta, loopComp, 0)
+                                   - processPushPullStage (-1e-4, g1L, g2L, biasShiftL, beta, loopComp, 0));
+    const double makeUpR = 2e-4 / (processPushPullStage (1e-4, g1R, g2R, biasShiftR, beta, loopComp, 0)
+                                   - processPushPullStage (-1e-4, g1R, g2R, biasShiftR, beta, loopComp, 0));
 
     const double sifeTarget = params.transformer == TransformerType::SIFE ? 1.0 : 0.0;
     const double xformFadeStep = 1.0 / std::floor (sampleRate * 0.300);
 
-    const double dcAlpha = std::exp (-2.0 * pi * 5.0 / sampleRate);
+    const double dcAlpha = std::exp (-2.0 * pi * 2.0 / sampleRate);
 
     double peakInL = 0;
     double peakInR = 0;
@@ -311,35 +341,59 @@ void SorenDSP::processSegment (const float* inputL, const float* inputR, float* 
         maxDriveL = std::max (maxDriveL, std::abs (distInL));
         maxDriveR = std::max (maxDriveR, std::abs (distInR));
 
-        const double targetSagL = std::min (0.25, std::abs (distInL) * 0.05);
-        const double targetSagR = std::min (0.25, std::abs (distInR) * 0.05);
+        const double tubeInL = distInL * tubePad;
+        const double tubeInR = distInR * tubePad;
+
+        const double targetSagL = std::min (0.25, std::abs (tubeInL) * 0.05);
+        const double targetSagR = std::min (0.25, std::abs (tubeInR) * 0.05);
         sagL += (targetSagL > sagL ? sagAttackAlpha : sagReleaseAlpha) * (targetSagL - sagL);
         sagR += (targetSagR > sagR ? sagAttackAlpha : sagReleaseAlpha) * (targetSagR - sagR);
 
-        double tubeOutL;
-        double tubeOutR;
+        tubeBlockL[(size_t) i] = tubeInL;
+        tubeBlockR[(size_t) i] = tubeInR;
+        cleanBlockL[(size_t) i] = cleanL;
+        cleanBlockR[(size_t) i] = cleanR;
+        dryBlockL[(size_t) i] = inL;
+        dryBlockR[(size_t) i] = inR;
+        sagBlockL[(size_t) i] = sagL;
+        sagBlockR[(size_t) i] = sagR;
+    }
 
-        if (useOversampling)
+    if (useOversampling)
+    {
+        for (int i = 0; i < len; i++)
         {
-            const double midInL = 0.5 * (distInL + upsampleStateL);
-            const double midInR = 0.5 * (distInR + upsampleStateR);
-            upsampleStateL = distInL;
-            upsampleStateR = distInR;
-
-            const double s1L = processPushPullStage (midInL, g1L, g2L, biasShiftL, beta, loopComp, sagL);
-            const double s1R = processPushPullStage (midInR, g1R, g2R, biasShiftR, beta, loopComp, sagR);
-
-            const double s2L = processPushPullStage (distInL, g1L, g2L, biasShiftL, beta, loopComp, sagL);
-            const double s2R = processPushPullStage (distInR, g1R, g2R, biasShiftR, beta, loopComp, sagR);
-
-            tubeOutL = 0.5 * (s1L + s2L);
-            tubeOutR = 0.5 * (s1R + s2R);
+            oversampleBuffer.setSample (0, i, (float) tubeBlockL[(size_t) i]);
+            oversampleBuffer.setSample (1, i, (float) tubeBlockR[(size_t) i]);
         }
-        else
+        juce::dsp::AudioBlock<float> block (oversampleBuffer.getArrayOfWritePointers(), 2, (size_t) len);
+        auto up = oversampler->processSamplesUp (block);
+        float* upL = up.getChannelPointer (0);
+        float* upR = up.getChannelPointer (1);
+        for (size_t j = 0; j < up.getNumSamples(); j++)
         {
-            tubeOutL = processPushPullStage (distInL, g1L, g2L, biasShiftL, beta, loopComp, sagL);
-            tubeOutR = processPushPullStage (distInR, g1R, g2R, biasShiftR, beta, loopComp, sagR);
+            upL[j] = (float) processPushPullStage (upL[j], g1L, g2L, biasShiftL, beta, loopComp, sagBlockL[j / 2]);
+            upR[j] = (float) processPushPullStage (upR[j], g1R, g2R, biasShiftR, beta, loopComp, sagBlockR[j / 2]);
         }
+        oversampler->processSamplesDown (block);
+    }
+    else
+    {
+        for (size_t i = 0; i < (size_t) len; i++)
+        {
+            tubeBlockL[i] = processPushPullStage (tubeBlockL[i], g1L, g2L, biasShiftL, beta, loopComp, sagBlockL[i]);
+            tubeBlockR[i] = processPushPullStage (tubeBlockR[i], g1R, g2R, biasShiftR, beta, loopComp, sagBlockR[i]);
+        }
+    }
+
+    for (int i = 0; i < len; i++)
+    {
+        const double tubeOutL = (useOversampling ? (double) oversampleBuffer.getSample (0, i) : tubeDelayL.process (tubeBlockL[(size_t) i])) / tubePad * makeUpL;
+        const double tubeOutR = (useOversampling ? (double) oversampleBuffer.getSample (1, i) : tubeDelayR.process (tubeBlockR[(size_t) i])) / tubePad * makeUpR;
+        const double cleanL = cleanDelayL.process (cleanBlockL[(size_t) i]);
+        const double cleanR = cleanDelayR.process (cleanBlockR[(size_t) i]);
+        const double inL = dryDelayL.process (dryBlockL[(size_t) i]);
+        const double inR = dryDelayR.process (dryBlockR[(size_t) i]);
 
         if (sifeMix < sifeTarget) sifeMix = std::min (sifeTarget, sifeMix + xformFadeStep);
         else if (sifeMix > sifeTarget) sifeMix = std::max (sifeTarget, sifeMix - xformFadeStep);
@@ -349,18 +403,8 @@ void SorenDSP::processSegment (const float* inputL, const float* inputR, float* 
 
         if (sifeMix > 0)
         {
-            fluxL += ironLpAlpha * (tubeOutL - fluxL);
-            fluxR += ironLpAlpha * (tubeOutR - fluxR);
-
-            const double highL = tubeOutL - fluxL;
-            const double highR = tubeOutR - fluxR;
-
-            const double ironDrive = 1.35;
-            const double satFluxL = std::tanh (fluxL * ironDrive) / ironDrive;
-            const double satFluxR = std::tanh (fluxR * ironDrive) / ironDrive;
-
-            const double sifeL = highL + satFluxL;
-            const double sifeR = highR + satFluxR;
+            const double sifeL = coreL.process (tubeOutL, driveCorner, dcFluxL, dt);
+            const double sifeR = coreR.process (tubeOutR, driveCorner, dcFluxR, dt);
 
             xformedL = sifeMix == 1.0 ? sifeL : (1.0 - sifeMix) * tubeOutL + sifeMix * sifeL;
             xformedR = sifeMix == 1.0 ? sifeR : (1.0 - sifeMix) * tubeOutR + sifeMix * sifeR;
@@ -441,6 +485,34 @@ double SorenDSP::processPushPullStage (double v, double g1, double g2, double bi
     }
 
     return y;
+}
+
+double SorenDSP::IronCore::saturationField (double fluxInReferenceUnits)
+{
+    const double x = std::clamp (fluxInReferenceUnits / sifeSaturationFlux, -0.995, 0.995);
+    return sifeSaturationFlux * referenceFlux * (std::atanh (x) - x);
+}
+
+double SorenDSP::IronCore::process (double source, double driveCorner, double dcFlux, double dt)
+{
+    const double out = source - 2 * pi * driveCorner * field;
+    const double next = flux + out * dt;
+    const int turn = next > flux ? 1 : next < flux ? -1 : direction;
+    if (turn != direction)
+    {
+        fluxAtTurn = flux;
+        hysteresisFieldAtTurn = hysteresisField;
+        direction = turn;
+    }
+    flux = next;
+
+    const double mui = 1 - sifeHysteresis;
+    const double nu = sifeHysteresis / referenceFlux;
+    const double sinceTurn = std::abs (flux - fluxAtTurn);
+    hysteresisField = hysteresisFieldAtTurn + direction * (std::sqrt (mui * mui + 2 * nu * sinceTurn) - mui) / nu;
+
+    field = hysteresisField + saturationField (flux / referenceFlux + dcFlux) - saturationField (dcFlux);
+    return out;
 }
 
 double SorenDSP::pentodeConduction (double v)

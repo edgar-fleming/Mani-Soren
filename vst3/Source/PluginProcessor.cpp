@@ -115,7 +115,7 @@ void ManiSorenProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     juce::ignoreUnused (samplesPerBlock);
     dsp.setSampleRate (sampleRate);
     dsp.resetStates();
-    setLatencySamples (0);
+    setLatencySamples (dsp.getLatencySamples());
 }
 
 SorenParameters ManiSorenProcessor::readParameters() const

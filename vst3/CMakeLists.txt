@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0")
 
-project(ManiSoren VERSION 0.1.0)
+project(ManiSoren VERSION 0.2.0)
 
 include(FetchContent)
 FetchContent_Declare(

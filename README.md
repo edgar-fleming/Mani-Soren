@@ -4,7 +4,7 @@
 
 ![Mani Soren faceplate](renders/mani-soren-faceplate@4x.png)
 
-Mani Soren adds the sound of a two-channel valve mastering processor: push-pull pentode tubes, a choice of two transformers, and a crossover that lets you saturate only part of the spectrum. Use it gently to glue a mix together, or push it into thick, driven colour.
+Mani Soren adds the sound of a two-channel valve mastering processor: push-pull pentode tubes, a choice of two transformers, and a crossover that lets you saturate only part of the spectrum. Use it gently to glue a mix together, or push it into thick, driven color.
 
 ![Formats](https://img.shields.io/badge/formats-VST3%20%7C%20AU-informational)
 ![Platform](https://img.shields.io/badge/platform-macOS%2011%2B%20(Intel%20%7C%20Apple%20Silicon)-lightgrey)
